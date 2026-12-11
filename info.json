@@ -1,0 +1,20 @@
+{
+	"name": "Sisters of the Discotheque",
+	"description": "Adds a cone of beat-synced lights and choral music to each blast of the Sister Novitiate's Auto-Broadcaster, and optionally a disco ball with music to the Icon of Purity.",
+	"version": "1.0.1",
+	"author": "Wobin",
+	"homepage": "https://www.nexusmods.com/warhammer40kdarktide/mods/1759",
+	"source": "https://github.com/Wobin/Sisters-of-the-Discotheque",
+	"funding": {
+		"kofi": "https://ko-fi.com/wobin_dwonderdog"
+	},
+	"nexusId": "1759",
+	"order": {
+		"require": [],
+		"this_after": [
+			"SimpleAudio",
+			"Astropath"
+		],
+		"this_before": []
+	}
+}
