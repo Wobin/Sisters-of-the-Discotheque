@@ -4,9 +4,12 @@ local TrackOptions = mod:io_dofile("Sisters of the Discotheque/scripts/mods/Sist
 
 mod.track_options = TrackOptions
 
-local tracks = TrackOptions.list_tracks()
+local tracks, pool_tracks = TrackOptions.list_tracks()
 
 TrackOptions.tracks = tracks
+TrackOptions.pool_tracks = pool_tracks
+
+local all_tracks = TrackOptions.all_tracks()
 
 local function numeric(setting_id, default_value, min, max, decimals)
 	return {
@@ -26,6 +29,11 @@ local widgets = {
 	},
 	numeric("sd_master_volume", 100, 0, 400),
 	{
+		setting_id = "sd_one_song",
+		type = "checkbox",
+		default_value = false,
+	},
+	{
 		setting_id = "sd_mute_sermon",
 		type = "checkbox",
 		default_value = false,
@@ -37,6 +45,11 @@ local widgets = {
 	numeric("sd_cone_angle", 50, 10, 160),
 	numeric("sd_range", 12.5, 5, 60, 1),
 	numeric("sd_lights", 5, 1, 9),
+	{
+		setting_id = "sd_broadcaster",
+		type = "checkbox",
+		default_value = true,
+	},
 	{
 		setting_id = "sd_icon",
 		type = "checkbox",
@@ -59,8 +72,8 @@ if get_mod("Astropath") then
 	}
 end
 
-if #tracks > 0 then
-	widgets[#widgets + 1] = TrackOptions.build_widgets(tracks)
+if #all_tracks > 0 then
+	widgets[#widgets + 1] = TrackOptions.build_widgets(all_tracks)
 	widgets[#widgets + 1] = {
 		setting_id = "sd_preview_track",
 		type = "button",

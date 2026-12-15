@@ -1,7 +1,7 @@
 --[[
 	Name: Sisters of the Discotheque
 	Author: Wobin
-	Date: 12/12/2026
+	Date: 15/12/2026
 	Repository: https://github.com/Wobin/Sisters-of-the-Discotheque
 ]]--
 
@@ -27,6 +27,8 @@ local function refresh_settings()
 	s.range = mod:get("sd_range") or 12.5
 	s.lights = mod:get("sd_lights") or 5
 	s.icon = mod:get("sd_icon") ~= false
+	s.broadcaster = mod:get("sd_broadcaster") ~= false
+	s.one_song = mod:get("sd_one_song") and true or false
 	s.mute_sermon = mod:get("sd_mute_sermon") and true or false
 	s.hear = mod:get("sd_share_hear_others") ~= false
 	s.announce = mod:get("sd_share_announce") ~= false
@@ -56,9 +58,6 @@ local Sermon = mod:io_dofile(MOD_PATH .. "modules/sermon")
 
 local Managers = Managers
 local Unit = Unit
-local ScriptUnit = ScriptUnit
-local Vector3 = Vector3
-local Quaternion = Quaternion
 local pairs = pairs
 local pcall = pcall
 local type = type
@@ -245,7 +244,7 @@ local function create_share()
 	mod.share = share
 
 	if share.available then
-		share:set_tracks(TrackOptions.tracks)
+		share:set_tracks(TrackOptions.all_tracks())
 
 		if mod.sermon then
 			mod.sermon:rehold()
@@ -371,12 +370,12 @@ mod.on_unit_unconsumed = function(unit)
 	end
 end
 
-local function readopt(icons_only)
+local function readopt(only_kind)
 	for unit, kind in pairs(persist.placed) do
-		if unit_alive(unit) then
+		if unit_alive(unit) and (not only_kind or kind == only_kind) then
 			if kind == "icon" then
 				mod.on_icon_placed(unit)
-			elseif not icons_only then
+			else
 				mod.on_broadcaster_deployed(unit)
 			end
 		end
@@ -499,7 +498,7 @@ local function enter_gameplay(joined)
 	revive_share()
 
 	if not joined then
-		readopt(false)
+		readopt()
 	end
 end
 
@@ -541,7 +540,7 @@ end
 mod.on_all_mods_loaded = function()
 	mod._active = is_enabled()
 	mod.simple_audio = get_mod("SimpleAudio")
-	mod.jukebox = Jukebox:new(mod.simple_audio, TrackOptions.tracks)
+	mod.jukebox = Jukebox:new(mod.simple_audio, TrackOptions.tracks, TrackOptions.pool_tracks)
 	mod.sermon = Sermon:new(ConeLights)
 
 	mod:info("Sisters of the Discotheque " .. tostring(mod.version) .. " loaded")
@@ -560,6 +559,7 @@ mod.on_setting_changed = function(setting_id)
 	end
 
 	local had_icon = mod._settings.icon
+	local had_broadcaster = mod._settings.broadcaster
 	local had_audio = mod._settings.audio_enabled
 
 	refresh_settings()
@@ -575,13 +575,19 @@ mod.on_setting_changed = function(setting_id)
 	if not mod._settings.audio_enabled then
 		sermon:stop_all_audio()
 	elseif not had_audio then
-		sermon:resume_audio()
+		sermon:audio_restored()
 	end
 
 	if not mod._settings.icon then
 		sermon:stop_icons()
 	elseif not had_icon then
-		readopt(true)
+		readopt("icon")
+	end
+
+	if not mod._settings.broadcaster then
+		sermon:stop_broadcasters()
+	elseif not had_broadcaster then
+		readopt("broadcaster")
 	end
 
 	sermon:apply_settings()
@@ -643,8 +649,13 @@ mod.update = function(dt)
 
 	local pending = mod.pending_broadcasters
 
+	local broadcaster_enabled = mod._settings.broadcaster
+
 	for i = #pending, 1, -1 do
-		sermon:start_on_unit(pending[i], false)
+		if broadcaster_enabled then
+			sermon:start_on_unit(pending[i])
+		end
+
 		pending[i] = nil
 	end
 
@@ -653,7 +664,7 @@ mod.update = function(dt)
 
 	for i = #icons, 1, -1 do
 		if icon_enabled then
-			sermon:start_on_unit(icons[i], false, true)
+			sermon:start_on_unit(icons[i], true)
 		end
 
 		icons[i] = nil
@@ -676,6 +687,10 @@ mod.on_enabled = function(initial_call)
 
 	mod._active = true
 	apply_sermon_mute()
+
+	if mod.sermon then
+		mod.sermon:apply_settings()
+	end
 
 	if mod.sermon and in_gameplay() then
 		enter_gameplay(false)
@@ -721,110 +736,3 @@ mod.preview_selected_track = function()
 		mod.sample_id = nil
 	end)
 end
-
--- ─────────────────────────────────────────────────────────────────────
-
-local function local_player_unit()
-	local player = Managers.player and Managers.player:local_player_safe(1)
-	local unit = player and player.player_unit
-
-	if unit and unit_alive(unit) then
-		return unit, player
-	end
-end
-
-local function find_target_units(player_unit)
-	local units = {}
-	local bots = Managers.player and Managers.player:bot_players()
-
-	if bots then
-		for _, bot in pairs(bots) do
-			if bot.player_unit and unit_alive(bot.player_unit) then
-				units[#units + 1] = bot.player_unit
-			end
-		end
-	end
-
-	local targeting = ScriptUnit.has_extension(player_unit, "smart_targeting_system")
-	local data = targeting and targeting:targeting_data()
-	local target = data and data.unit
-
-	if target and unit_alive(target) then
-		units[#units + 1] = target
-	end
-
-	return units
-end
-
-mod:command("sd_test", mod:localize("sd_test_desc"), function(arg)
-	local sermon = mod.sermon
-
-	if not sermon then
-		return
-	end
-
-	if arg == "off" then
-		sermon:stop_all_tests()
-		mod:echo(mod:localize("sd_test_off"))
-
-		return
-	end
-
-	if arg == "blast" then
-		if sermon:blast_all() == 0 then
-			mod:echo(mod:localize("sd_test_no_speaker"))
-		end
-
-		return
-	end
-
-	local icon = arg == "icon"
-
-	if icon and not mod._settings.icon then
-		mod:echo(mod:localize("sd_test_icon_disabled"))
-
-		return
-	end
-
-	local player_unit, player = local_player_unit()
-
-	if not player_unit then
-		mod:echo(mod:localize("sd_test_no_player"))
-
-		return
-	end
-
-	if arg == "target" then
-		local units = find_target_units(player_unit)
-
-		if #units == 0 then
-			mod:echo(mod:localize("sd_test_no_target"))
-
-			return
-		end
-
-		for i = 1, #units do
-			sermon:start_on_unit(units[i], true)
-		end
-
-		mod:echo(mod:localize("sd_test_on"))
-
-		return
-	end
-
-	local forward = Quaternion.forward(Unit.world_rotation(player_unit, 1))
-	local cam = Managers.state and Managers.state.camera
-	local vp = player.viewport_name
-
-	if cam and vp and cam:has_viewport(vp) and cam:has_camera(vp) then
-		local view = Quaternion.forward(cam:camera_rotation(vp))
-		local flat = Vector3(view.x, view.y, 0)
-
-		if Vector3.length(flat) > 0.01 then
-			forward = Vector3.normalize(flat)
-		end
-	end
-
-	sermon:start_at(Unit.world(player_unit), Unit.world_position(player_unit, 1), forward, icon)
-	mod:echo(mod:localize(icon and "sd_test_icon_on" or "sd_test_on"))
-end)

@@ -53,6 +53,18 @@ return {
 	sd_lights = {
 		en = "Number of lights",
 	},
+	sd_one_song = {
+		en = "One track at a time",
+	},
+	sd_one_song_description = {
+		en = "Every device plays the one track that is already playing. A device that blasts while nothing plays starts its owner's track. This player's own track takes priority: when it starts, every device changes to it.",
+	},
+	sd_broadcaster = {
+		en = "Lights and music on the Auto-Broadcaster",
+	},
+	sd_broadcaster_description = {
+		en = "The Auto-Broadcaster carries a cone of lights and plays music on each blast. When off, Auto-Broadcasters are left unchanged.",
+	},
 	sd_icon = {
 		en = "Disco ball on the Icon of Purity",
 	},
@@ -109,29 +121,5 @@ return {
 	},
 	sd_debug = {
 		en = "Debug logging",
-	},
-	sd_test_desc = {
-		en = "Plant an idle test speaker at your position. Arguments: blast (fire every speaker), icon (plant a test Icon of Purity ball), target (bots and aimed enemy), off.",
-	},
-	sd_test_on = {
-		en = "Sisters of the Discotheque: test speaker placed. Use /sd_test blast to fire it.",
-	},
-	sd_test_icon_on = {
-		en = "Sisters of the Discotheque: test Icon of Purity ball placed. Use /sd_test off to remove it.",
-	},
-	sd_test_icon_disabled = {
-		en = "Sisters of the Discotheque: the Icon of Purity option is turned off.",
-	},
-	sd_test_off = {
-		en = "Sisters of the Discotheque: tests stopped.",
-	},
-	sd_test_no_player = {
-		en = "Sisters of the Discotheque: no player unit.",
-	},
-	sd_test_no_target = {
-		en = "Sisters of the Discotheque: no bot or aimed target found.",
-	},
-	sd_test_no_speaker = {
-		en = "Sisters of the Discotheque: no speaker to fire.",
 	},
 }

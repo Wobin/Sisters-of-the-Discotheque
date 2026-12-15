@@ -1,6 +1,7 @@
 local mod = get_mod("Sisters of the Discotheque")
 
 local ipairs = ipairs
+local pairs = pairs
 local pcall = pcall
 local type = type
 local tonumber = tonumber
@@ -11,6 +12,7 @@ local table_remove = table.remove
 local AUDIO_MIN = 5
 local AUDIO_MAX = 90
 local AUDIO_DECAY = 0
+local ANY = "any"
 
 local function log(fmt, ...)
 	if mod._settings.debug then
@@ -20,21 +22,69 @@ end
 
 local Jukebox = class("SistersDiscothequeJukebox")
 
-Jukebox.init = function(self, simple_audio, tracks)
+Jukebox.ANY = ANY
+
+Jukebox.init = function(self, simple_audio, tracks, pool_tracks)
 	self.simple_audio = simple_audio
 	self.tracks = simple_audio and tracks or {}
+	self.pool_tracks = {}
+
+	if simple_audio and pool_tracks then
+		for pool, own in pairs(pool_tracks) do
+			local list = {}
+
+			if #own > 0 then
+				for i = 1, #own do
+					list[#list + 1] = own[i]
+				end
+
+				for i = 1, #self.tracks do
+					list[#list + 1] = self.tracks[i]
+				end
+			end
+
+			self.pool_tracks[pool] = list
+		end
+	end
 	self.bag = {}
+	self.pool_bags = {}
+	self.any_tracks = {}
+
+	if simple_audio and pool_tracks and #self.tracks == 0 then
+		for _, own in pairs(pool_tracks) do
+			for i = 1, #own do
+				self.any_tracks[#self.any_tracks + 1] = own[i]
+			end
+		end
+	end
+
+	self.pool_tracks[ANY] = self.any_tracks
 	self.durations = {}
 end
 
-Jukebox.draw = function(self, avoid_path)
+Jukebox.has_pool = function(self, pool)
+	local tracks = self.pool_tracks[pool]
+
+	return tracks ~= nil and #tracks > 0
+end
+
+Jukebox.draw = function(self, avoid_path, pool)
 	local tracks = self.tracks
+	local bag = self.bag
+
+	if pool and self:has_pool(pool) then
+		tracks = self.pool_tracks[pool]
+		bag = self.pool_bags[pool]
+
+		if not bag then
+			bag = {}
+			self.pool_bags[pool] = bag
+		end
+	end
 
 	if #tracks == 0 then
 		return nil
 	end
-
-	local bag = self.bag
 
 	if #bag == 0 then
 		for i = 1, #tracks do
@@ -78,12 +128,26 @@ Jukebox.warm = function(self)
 		return
 	end
 
-	for _, track in ipairs(self.tracks) do
-		local ok, id = pcall(sa.play_file, track.path, { audio_type = "sfx", volume = 0, loop = false })
+	local function warm_list(list, warmed)
+		for _, track in ipairs(list) do
+			if not warmed[track.path] then
+				warmed[track.path] = true
 
-		if ok and id then
-			pcall(sa.stop_file, id)
+				local ok, id = pcall(sa.play_file, track.path, { audio_type = "sfx", volume = 0, loop = false })
+
+				if ok and id then
+					pcall(sa.stop_file, id)
+				end
+			end
 		end
+	end
+
+	local warmed = {}
+
+	warm_list(self.tracks, warmed)
+
+	for _, list in pairs(self.pool_tracks) do
+		warm_list(list, warmed)
 	end
 end
 

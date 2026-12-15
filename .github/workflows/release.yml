@@ -68,6 +68,10 @@ jobs:
           fi
           unzip -l "Sisters-of-the-Discotheque-${VERSION}.zip" | grep -qF 'Sisters of the Discotheque/audio/README.txt' \
             || { echo "Missing audio/README.txt" && exit 1; }
+          for d in autobroadcaster icon; do
+            unzip -Z1 "Sisters-of-the-Discotheque-${VERSION}.zip" | grep -qxF "Sisters of the Discotheque/audio/${d}/README.txt" \
+              || { echo "Missing audio/${d}/README.txt" && exit 1; }
+          done
           TRACKS=$(unzip -Z1 "Sisters-of-the-Discotheque-${VERSION}.zip" | grep -F 'Sisters of the Discotheque/audio/' \
             | grep -Eic '\.(opus|mp3|ogg|wav|flac|m4a|aac|mp4|webm|mkv|mov|flv)$' || true)
           echo "Bundled tracks: ${TRACKS}"
@@ -79,9 +83,14 @@ jobs:
         run: |
           cp "Sisters-of-the-Discotheque-${VERSION}.zip" "Sisters-of-the-Discotheque-NoMusic-${VERSION}.zip"
           zip -d "Sisters-of-the-Discotheque-NoMusic-${VERSION}.zip" "Sisters of the Discotheque/audio/*"
-          mkdir -p "Sisters of the Discotheque/audio"
+          mkdir -p "Sisters of the Discotheque/audio/autobroadcaster" "Sisters of the Discotheque/audio/icon"
           cp audio/README.txt "Sisters of the Discotheque/audio/README.txt"
-          zip "Sisters-of-the-Discotheque-NoMusic-${VERSION}.zip" "Sisters of the Discotheque/audio/README.txt"
+          cp audio/autobroadcaster/README.txt "Sisters of the Discotheque/audio/autobroadcaster/README.txt"
+          cp audio/icon/README.txt "Sisters of the Discotheque/audio/icon/README.txt"
+          zip "Sisters-of-the-Discotheque-NoMusic-${VERSION}.zip" \
+            "Sisters of the Discotheque/audio/README.txt" \
+            "Sisters of the Discotheque/audio/autobroadcaster/README.txt" \
+            "Sisters of the Discotheque/audio/icon/README.txt"
 
       - name: Verify no-music variant
         run: |
@@ -91,6 +100,10 @@ jobs:
           fi
           unzip -l "Sisters-of-the-Discotheque-NoMusic-${VERSION}.zip" | grep -q 'Sisters of the Discotheque/audio/README.txt' \
             || { echo "Missing audio placeholder" && exit 1; }
+          for d in autobroadcaster icon; do
+            unzip -Z1 "Sisters-of-the-Discotheque-NoMusic-${VERSION}.zip" | grep -qxF "Sisters of the Discotheque/audio/${d}/README.txt" \
+              || { echo "Missing audio/${d}/README.txt placeholder" && exit 1; }
+          done
           unzip -l "Sisters-of-the-Discotheque-NoMusic-${VERSION}.zip" | grep -q 'Sisters of the Discotheque/Sisters of the Discotheque.mod' \
             || { echo "Missing Sisters of the Discotheque.mod" && exit 1; }
           unzip -Z1 "Sisters-of-the-Discotheque-${VERSION}.zip" | grep -v '/$' | grep -vF 'Sisters of the Discotheque/audio/' | sort > full.txt

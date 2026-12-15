@@ -37,6 +37,14 @@ local PALETTE = {
 local IDLE_COLOUR = PALETTE[1]
 
 local LOCAL_KEY = "local"
+local BROADCASTER_POOL = TrackOptions.BROADCASTER_POOL
+local ICON_POOL = TrackOptions.ICON_POOL
+local ANY_POOL = "any"
+local LOCAL_KEYS = { LOCAL_KEY }
+
+for i = 1, #TrackOptions.POOLS do
+	LOCAL_KEYS[#LOCAL_KEYS + 1] = LOCAL_KEY .. "_" .. TrackOptions.POOLS[i]
+end
 local DEFAULT_VOLUME = TrackOptions.DEFAULT_VOLUME
 local DEFAULT_BPM = TrackOptions.DEFAULT_BPM
 local FETCH_POLL = 1
@@ -76,23 +84,19 @@ local function source_pose(speaker)
 	local host = speaker.host_unit
 	local height = speaker.ball and ICON_HEIGHT or SOURCE_HEIGHT
 
-	if host then
-		if not unit_alive(host) then
-			return nil
-		end
-
-		local rotation = unit_world_rotation(host, 1)
-		local forward = quaternion_forward(quaternion_flat_no_roll and quaternion_flat_no_roll(rotation) or rotation)
-		local node_name = speaker.ball and ICON_NODE or SOURCE_NODE
-
-		if unit_has_node and unit_has_node(host, node_name) then
-			return unit_world_position(host, unit_node(host, node_name)), forward
-		end
-
-		return unit_world_position(host, 1) + vector3_up() * height, forward
+	if not (host and unit_alive(host)) then
+		return nil
 	end
 
-	return Vector3(speaker.px, speaker.py, speaker.pz + height), Vector3(speaker.fx, speaker.fy, speaker.fz)
+	local rotation = unit_world_rotation(host, 1)
+	local forward = quaternion_forward(quaternion_flat_no_roll and quaternion_flat_no_roll(rotation) or rotation)
+	local node_name = speaker.ball and ICON_NODE or SOURCE_NODE
+
+	if unit_has_node and unit_has_node(host, node_name) then
+		return unit_world_position(host, unit_node(host, node_name)), forward
+	end
+
+	return unit_world_position(host, 1) + vector3_up() * height, forward
 end
 
 local function view_of(pos, listener)
@@ -110,10 +114,10 @@ local function view_of(pos, listener)
 	return vector3_normalize(offset), dist
 end
 
-local function draw_track(avoid_path)
+local function draw_track(avoid_path, pool)
 	local jukebox = mod.jukebox
 
-	return mod._settings.audio_enabled and jukebox and jukebox:draw(avoid_path) or nil
+	return mod._settings.audio_enabled and jukebox and jukebox:draw(avoid_path, pool) or nil
 end
 
 local function report(text)
@@ -129,9 +133,10 @@ Sermon.init = function(self, lights_class)
 	self.speakers = {}
 	self.sets = {}
 	self.holds = {}
-	self.planted_counter = 0
 	self.clock = 0
 	self.count = 0
+	self.voice = nil
+	self.one_song = mod._settings.one_song or false
 end
 
 Sermon.set_for = function(self, key, is_local, account_id, solo)
@@ -153,6 +158,21 @@ Sermon.set_for = function(self, key, is_local, account_id, solo)
 	return set
 end
 
+Sermon.local_set = function(self, ball)
+	local jukebox = mod.jukebox
+	local pool = ball and ICON_POOL or BROADCASTER_POOL
+
+	if jukebox and jukebox:has_pool(pool) then
+		local set = self:set_for(LOCAL_KEY .. "_" .. pool, true)
+
+		set.pool = pool
+
+		return set
+	end
+
+	return self:set_for(LOCAL_KEY, true)
+end
+
 Sermon.set_blasting = function(self, set)
 	for _, speaker in pairs(self.speakers) do
 		if speaker.set == set and speaker.burst > 0 then
@@ -161,6 +181,24 @@ Sermon.set_blasting = function(self, set)
 	end
 
 	return false
+end
+
+Sermon.any_blasting = function(self)
+	for _, speaker in pairs(self.speakers) do
+		if speaker.burst > 0 then
+			return true
+		end
+	end
+
+	return false
+end
+
+Sermon.set_live = function(self, set)
+	if self:set_blasting(set) then
+		return true
+	end
+
+	return mod._settings.one_song and self.voice == set and self:any_blasting()
 end
 
 Sermon._hold = function(self, path)
@@ -209,9 +247,19 @@ Sermon.adopt = function(self, set, path, name, bpm, volume)
 	if set.path ~= path then
 		set.play_failed = nil
 
-		for _, speaker in pairs(self.speakers) do
-			if speaker.set == set then
-				self:stop_audio(speaker)
+		if self.voice == set and mod._settings.one_song then
+			self:stop_all_audio()
+
+			self.handover = true
+		end
+
+		local voice = mod._settings.one_song and self.voice or nil
+
+		if not voice or voice == set then
+			for _, speaker in pairs(self.speakers) do
+				if speaker.set == set then
+					self:stop_audio(speaker)
+				end
 			end
 		end
 
@@ -232,7 +280,7 @@ Sermon.adopt = function(self, set, path, name, bpm, volume)
 end
 
 Sermon.pick_local = function(self, set)
-	local track = draw_track(set.path)
+	local track = draw_track(set.path, set.pool)
 
 	set.playhead = 0
 	set.rotate = false
@@ -245,23 +293,43 @@ Sermon.pick_local = function(self, set)
 		self:adopt(set, nil, nil, mod._settings.bpm, DEFAULT_VOLUME)
 	end
 
-	mod.announce_track(track, set.bpm)
+	if not self.announced or self.announced == set then
+		self:announce(set)
+	end
 
 	log("local track: %s bpm=%s", tostring(set.name), tostring(set.bpm))
 end
 
+Sermon.announce = function(self, set)
+	self.announced = set
+
+	mod.announce_track(set.track, set.bpm)
+end
+
+Sermon.live_local_set = function(self, except)
+	for i = 1, #LOCAL_KEYS do
+		local own = self.sets[LOCAL_KEYS[i]]
+
+		if own and own ~= except and own.path and not own.play_failed and self:set_blasting(own) then
+			return own
+		end
+	end
+
+	return nil
+end
+
 Sermon.prepare_local = function(self)
-	local set = self:set_for(LOCAL_KEY, true)
+	local set = self.announced or self:local_set(false)
 
 	if set.track then
-		mod.announce_track(set.track, set.bpm)
+		self:announce(set)
 	elseif not self:set_blasting(set) then
 		self:pick_local(set)
 	end
 end
 
 Sermon.fallback = function(self, set, bpm)
-	local track = draw_track(set.path)
+	local track = draw_track(set.path, ANY_POOL)
 
 	set.fallback = true
 	set.pending = nil
@@ -373,10 +441,16 @@ end
 -- ─────────────────────────────────────────────────────────────────────
 
 Sermon.start_audio = function(self, speaker, pos)
+	local settings = mod._settings
 	local set = speaker.set
+	local voice = self.voice
+
+	if settings.one_song and voice then
+		set = voice
+	end
+
 	local path = set.path
 	local jukebox = mod.jukebox
-	local settings = mod._settings
 
 	if not (path and settings.audio_enabled and jukebox and jukebox.simple_audio) or speaker.audio or set.play_failed then
 		return
@@ -394,6 +468,11 @@ Sermon.start_audio = function(self, speaker, pos)
 
 	if clean or muffle then
 		speaker.audio = { clean = clean, muffle = muffle }
+		self.voice = voice or set
+
+		if settings.one_song and not voice and set.is_local and set.track and self.announced ~= set then
+			self:announce(set)
+		end
 	else
 		set.play_failed = true
 		report("A track could not be played: " .. tostring(set.name))
@@ -432,12 +511,16 @@ Sermon.stop_all_audio = function(self)
 end
 
 Sermon.resume_audio = function(self)
-	for _, speaker in pairs(self.speakers) do
-		if speaker.burst > 0 and not speaker.audio then
-			local pos = source_pose(speaker)
+	for pass = 1, 2 do
+		local want_local = pass == 1
 
-			if pos then
-				self:start_audio(speaker, pos)
+		for _, speaker in pairs(self.speakers) do
+			if speaker.burst > 0 and not speaker.audio and (speaker.set.is_local == true) == want_local then
+				local pos = source_pose(speaker)
+
+				if pos then
+					self:start_audio(speaker, pos)
+				end
 			end
 		end
 	end
@@ -482,57 +565,43 @@ Sermon._begin = function(self, key, speaker, world, set)
 		report("The lights could not be created. Music plays without them.")
 	end
 
-	log("deploy: key=%s set=%s test=%s ball=%s", tostring(key), tostring(set.key), tostring(speaker.is_test), tostring(speaker.ball))
+	log("deploy: key=%s set=%s ball=%s", tostring(key), tostring(set.key), tostring(speaker.ball))
 
 	if speaker.ball then
 		self:blast(key)
 	end
 end
 
-Sermon.start_on_unit = function(self, unit, is_test, ball)
+Sermon.start_on_unit = function(self, unit, ball)
 	if not (unit and unit_alive(unit)) or self.speakers[unit] or self.count >= MAX_SPEAKERS then
 		return
 	end
 
 	local set
+	local account_id, is_local = mod.owner_of(unit)
 
-	if is_test then
-		set = self:set_for(LOCAL_KEY, true)
+	if is_local then
+		set = self:local_set(ball)
+	elseif account_id then
+		set = self:set_for(account_id, false, account_id)
 	else
-		local account_id, is_local = mod.owner_of(unit)
-
-		if is_local then
-			set = self:set_for(LOCAL_KEY, true)
-		elseif account_id then
-			set = self:set_for(account_id, false, account_id)
-		else
-			set = self:set_for(unit, false, nil, true)
-		end
+		set = self:set_for(unit, false, nil, true)
 	end
 
-	self:_begin(unit, { host_unit = unit, is_test = is_test or false, ball = ball or false }, Unit.world(unit), set)
-end
-
-Sermon.start_at = function(self, world, pos, forward, ball)
-	self.planted_counter = self.planted_counter + 1
-
-	self:_begin("planted_" .. self.planted_counter, {
-		is_test = true,
-		ball = ball or false,
-		px = pos.x,
-		py = pos.y,
-		pz = pos.z,
-		fx = forward.x,
-		fy = forward.y,
-		fz = forward.z,
-	}, world, self:set_for(LOCAL_KEY, true))
+	self:_begin(unit, { host_unit = unit, ball = ball or false }, Unit.world(unit), set)
 end
 
 Sermon.restart_set = function(self, set)
 	set.playhead = 0
 
+	local voice = mod._settings.one_song and self.voice or nil
+
+	if voice and voice ~= set then
+		return
+	end
+
 	for _, other in pairs(self.speakers) do
-		if other.set == set and other.audio then
+		if (voice or other.set == set) and other.audio then
 			local pos = source_pose(other)
 
 			self:stop_audio(other)
@@ -564,7 +633,7 @@ Sermon.blast = function(self, key)
 		return
 	end
 
-	if not self:set_blasting(set) then
+	if not self:set_live(set) then
 		if not set.is_local then
 			self:resolve_remote(set)
 		elseif set.rotate or not set.track then
@@ -575,6 +644,24 @@ Sermon.blast = function(self, key)
 			set.restart = nil
 			set.playhead = 0
 		end
+
+		local announced = self.announced
+		local joins_own = mod._settings.one_song and self.voice and self.voice.is_local and self.voice ~= set
+
+		if set.is_local and set.track and announced ~= set and not joins_own and not (announced and self:set_blasting(announced)) then
+			self:announce(set)
+		end
+	end
+
+	local settings = mod._settings
+	local voice = self.voice
+	local playable = set.path and not set.play_failed and settings.audio_enabled
+	local takeover = settings.one_song and set.is_local and playable and voice ~= nil and not voice.is_local
+
+	if takeover then
+		self:stop_all_audio()
+
+		self.voice = nil
 	end
 
 	if speaker.ball then
@@ -586,20 +673,11 @@ Sermon.blast = function(self, key)
 
 	self:start_audio(speaker, pos)
 
-	log("blast: key=%s set=%s playhead=%.2f", tostring(key), tostring(set.key), set.playhead)
-end
-
-Sermon.blast_all = function(self)
-	local count = 0
-
-	for key, speaker in pairs(self.speakers) do
-		if not speaker.ball then
-			self:blast(key)
-			count = count + 1
-		end
+	if takeover then
+		self:resume_audio()
 	end
 
-	return count
+	log("blast: key=%s set=%s playhead=%.2f", tostring(key), tostring(set.key), set.playhead)
 end
 
 Sermon.stop = function(self, key)
@@ -632,6 +710,24 @@ Sermon.stop = function(self, key)
 		set.restart = true
 		set.play_failed = nil
 
+		if self.announced == set then
+			local heir = self:live_local_set(set)
+
+			if heir and heir.track then
+				self:announce(heir)
+			end
+		end
+
+		if self.voice == set then
+			self.voice = nil
+
+			if mod._settings.one_song then
+				self:stop_all_audio()
+
+				self.handover = true
+			end
+		end
+
 		if set.solo then
 			if set.path then
 				self:_release(set.path)
@@ -644,17 +740,29 @@ Sermon.stop = function(self, key)
 	log("stop: key=%s last=%s", tostring(key), tostring(last))
 end
 
-Sermon.stop_icons = function(self)
+Sermon.stop_broadcasters = function(self)
 	for key, speaker in pairs(self.speakers) do
-		if speaker.ball then
+		if not speaker.ball then
 			self:stop(key)
 		end
 	end
 end
 
-Sermon.stop_all_tests = function(self)
+Sermon.audio_restored = function(self)
+	for i = 1, #LOCAL_KEYS do
+		local own = self.sets[LOCAL_KEYS[i]]
+
+		if own and not own.track then
+			self:pick_local(own)
+		end
+	end
+
+	self:resume_audio()
+end
+
+Sermon.stop_icons = function(self)
 	for key, speaker in pairs(self.speakers) do
-		if speaker.is_test then
+		if speaker.ball then
 			self:stop(key)
 		end
 	end
@@ -680,6 +788,45 @@ Sermon.apply_settings = function(self)
 			lights:wash(settings.idle_intensity, IDLE_COLOUR)
 		end
 	end
+
+	if settings.one_song ~= self.one_song then
+		self.one_song = settings.one_song
+
+		if settings.one_song then
+			self:keep_one_voice()
+		else
+			self:stop_all_audio()
+			self:resume_audio()
+		end
+	end
+end
+
+Sermon.keep_one_voice = function(self)
+	local chosen
+
+	for i = 1, #LOCAL_KEYS do
+		local own = self.sets[LOCAL_KEYS[i]]
+
+		if not chosen and own and own.path and not own.play_failed and self:set_blasting(own) then
+			chosen = own
+		end
+	end
+
+	if not chosen then
+		for _, speaker in pairs(self.speakers) do
+			if speaker.audio then
+				chosen = speaker.set
+
+				break
+			end
+		end
+	end
+
+	self:stop_all_audio()
+
+	self.voice = chosen
+
+	self:resume_audio()
 end
 
 Sermon.teardown = function(self)
@@ -697,15 +844,22 @@ Sermon.teardown = function(self)
 
 	self.sets = {}
 	self.holds = {}
+	self.voice = nil
+	self.handover = nil
+	self.announced = nil
 end
 
 Sermon.update = function(self, dt)
 	self.clock = self.clock + dt
 
-	local own = self.sets[LOCAL_KEY]
+	local audio_enabled = mod._settings.audio_enabled
 
-	if own and own.rotate and not self:set_blasting(own) then
-		self:pick_local(own)
+	for i = 1, #LOCAL_KEYS do
+		local own = self.sets[LOCAL_KEYS[i]]
+
+		if own and own.rotate and audio_enabled and not self:set_live(own) then
+			self:pick_local(own)
+		end
 	end
 
 	if next(self.speakers) == nil then
@@ -713,11 +867,30 @@ Sermon.update = function(self, dt)
 	end
 
 	local settings = mod._settings
+	local any_blasting = self:any_blasting()
+
+	if self.voice and not any_blasting then
+		self.voice = nil
+	end
+
+	if self.handover then
+		self.handover = nil
+
+		if settings.one_song then
+			if not self.voice then
+				self.voice = self:live_local_set()
+			end
+
+			self:resume_audio()
+		end
+	end
+
+	local shared = settings.one_song and self.voice or nil
 	local half_angle = math_rad(settings.cone_angle) * 0.5
 	local listener = local_camera_position()
 
 	for _, set in pairs(self.sets) do
-		if self:set_blasting(set) then
+		if (set == shared and any_blasting) or self:set_blasting(set) then
 			set.playhead = set.playhead + dt
 
 			local length = set.length
@@ -734,6 +907,8 @@ Sermon.update = function(self, dt)
 			end
 		end
 	end
+
+	local still_blasting = false
 
 	for key, speaker in pairs(self.speakers) do
 		local pos, forward = source_pose(speaker)
@@ -771,8 +946,11 @@ Sermon.update = function(self, dt)
 				self:stop_audio(speaker)
 				lights:wash(settings.idle_intensity, IDLE_COLOUR)
 			else
-				local bpm = set.bpm
-				local beat = math_floor(set.playhead * (bpm and bpm > 0 and bpm or DEFAULT_BPM) / 60)
+				still_blasting = true
+
+				local source = shared or set
+				local bpm = source.bpm
+				local beat = math_floor(source.playhead * (bpm and bpm > 0 and bpm or DEFAULT_BPM) / 60)
 
 				if beat ~= speaker.last_beat then
 					speaker.last_beat = beat
@@ -785,6 +963,10 @@ Sermon.update = function(self, dt)
 			speaker.theta = speaker.theta + IDLE_SWEEP_SPEED * dt
 			lights:pose(pos, forward, half_angle, speaker.theta, to_viewer)
 		end
+	end
+
+	if self.voice and not still_blasting then
+		self.voice = nil
 	end
 end
 

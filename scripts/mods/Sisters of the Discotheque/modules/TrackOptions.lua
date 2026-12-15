@@ -15,6 +15,13 @@ local EXTENSIONS = {
 	"mp4", "webm", "mkv", "mov", "flv",
 }
 local AUDIO_DIR = MOD_DIR .. "audio/"
+local BROADCASTER_POOL = "autobroadcaster"
+local ICON_POOL = "icon"
+local POOLS = { BROADCASTER_POOL, ICON_POOL }
+local POOL_LABELS = {
+	[BROADCASTER_POOL] = "the Auto-Broadcaster",
+	[ICON_POOL] = "the Icon of Purity",
+}
 
 local DEFAULT_VOLUME = 80
 local DEFAULT_BPM = 90
@@ -33,6 +40,21 @@ M.MIN_DOWNLOAD_MB = 1
 M.MAX_DOWNLOAD_MB = 8
 M.DEFAULT_DOWNLOAD_MB = 8
 M.tracks = {}
+M.BROADCASTER_POOL = BROADCASTER_POOL
+M.ICON_POOL = ICON_POOL
+M.POOLS = POOLS
+
+local function empty_pools()
+	local pools = {}
+
+	for i = 1, #POOLS do
+		pools[POOLS[i]] = {}
+	end
+
+	return pools
+end
+
+M.pool_tracks = empty_pools()
 
 M.basename = function(path)
 	return string.match(path, "[^/\\]+$") or path
@@ -68,33 +90,22 @@ M.id_for = function(name)
 	return M.SONG_PREFIX .. safe_id(name) .. "_" .. tostring(checksum(name))
 end
 
+local function plain(text)
+	return (string.gsub(tostring(text), "%%", ""))
+end
+
 local function scan_failed(reason)
-	reason = string.gsub(tostring(reason), "%%", "")
+	reason = plain(reason)
 	M.scan_error = reason
 	mod:info("%s", "No tracks loaded: " .. reason)
 end
 
-M.list_tracks = function()
-	local sa = get_mod("SimpleAudio")
+local function scan(sa, folder, label)
 	local tracks, seen = {}, {}
 	local scan_error
 
-	M.scan_error = nil
-
-	if not sa then
-		scan_failed("SimpleAudio is not loaded. Check it is installed, enabled, and listed above Sisters of the Discotheque in mod_load_order.txt")
-
-		return tracks
-	end
-
-	if type(sa.glob) ~= "function" then
-		scan_failed("SimpleAudio has no glob function. Update SimpleAudio")
-
-		return tracks
-	end
-
 	for _, ext in ipairs(EXTENSIONS) do
-		local ok, result = pcall(sa.glob, AUDIO_DIR .. "*." .. ext)
+		local ok, result = pcall(sa.glob, folder .. "*." .. ext)
 
 		if ok and result then
 			local ok_list, list = pcall(result.list, result)
@@ -107,8 +118,8 @@ M.list_tracks = function()
 					if not seen[name] then
 						seen[name] = true
 						tracks[#tracks + 1] = {
-							name = name,
-							id = M.id_for(name),
+							name = label .. name,
+							id = M.id_for(label .. name),
 							path = path,
 							detected_bpm = BPM.detect(path, name),
 						}
@@ -122,17 +133,90 @@ M.list_tracks = function()
 		end
 	end
 
-	if #tracks == 0 then
+	table.sort(tracks, function(a, b) return a.name < b.name end)
+
+	return tracks, scan_error
+end
+
+M.list_tracks = function()
+	local sa = get_mod("SimpleAudio")
+
+	M.scan_error = nil
+
+	if not sa then
+		scan_failed("SimpleAudio is not loaded. Check it is installed, enabled, and listed above Sisters of the Discotheque in mod_load_order.txt")
+
+		return {}, empty_pools()
+	end
+
+	if type(sa.glob) ~= "function" then
+		scan_failed("SimpleAudio has no glob function. Update SimpleAudio")
+
+		return {}, empty_pools()
+	end
+
+	local tracks, scan_error = scan(sa, AUDIO_DIR, "")
+	local pool_tracks = {}
+	local total = #tracks
+
+	for i = 1, #POOLS do
+		local pool = POOLS[i]
+		local folder = AUDIO_DIR .. pool .. "/"
+		local list, pool_error = scan(sa, folder, pool .. "/")
+
+		pool_tracks[pool] = list
+		total = total + #list
+
+		if pool_error then
+			mod:info("%s", plain("SimpleAudio could not scan " .. folder .. ": " .. pool_error))
+		end
+	end
+
+	if total == 0 then
 		if scan_error then
 			scan_failed("SimpleAudio could not scan " .. AUDIO_DIR .. ": " .. scan_error)
 		else
 			scan_failed("No audio files found in " .. AUDIO_DIR)
 		end
+
+		return tracks, pool_tracks
 	end
 
-	table.sort(tracks, function(a, b) return a.name < b.name end)
+	if scan_error then
+		mod:info("%s", plain("SimpleAudio could not scan " .. AUDIO_DIR .. ": " .. scan_error))
+	end
 
-	return tracks
+	if #tracks == 0 then
+		for i = 1, #POOLS do
+			local pool = POOLS[i]
+
+			if #pool_tracks[pool] == 0 then
+				mod:info("%s", plain("No tracks for " .. POOL_LABELS[pool] .. ": " .. AUDIO_DIR .. " and " .. AUDIO_DIR .. pool .. "/ hold no audio files"))
+			end
+		end
+	end
+
+	return tracks, pool_tracks
+end
+
+M.all_tracks = function()
+	local all = {}
+
+	for i = 1, #M.tracks do
+		all[#all + 1] = M.tracks[i]
+	end
+
+	for i = 1, #POOLS do
+		local list = M.pool_tracks[POOLS[i]]
+
+		for j = 1, #list do
+			all[#all + 1] = list[j]
+		end
+	end
+
+	table.sort(all, function(a, b) return a.name < b.name end)
+
+	return all
 end
 
 -- ─────────────────────────────────────────────────────────────────────
@@ -220,7 +304,7 @@ M.selected_track = function()
 		return nil
 	end
 
-	for _, track in ipairs(M.tracks) do
+	for _, track in ipairs(M.all_tracks()) do
 		if track.id == id then
 			return track
 		end
